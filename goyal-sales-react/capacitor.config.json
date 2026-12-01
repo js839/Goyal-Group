@@ -1,0 +1,10 @@
+{
+  "appId": "com.goyal.group.sales",
+  "appName": "Goyal Group",
+  "webDir": "dist",
+  "android": { "allowMixedContent": false },
+  "plugins": {
+    "CapacitorHttp": { "enabled": true },
+    "SplashScreen": { "backgroundColor": "#062F38" }
+  }
+}
