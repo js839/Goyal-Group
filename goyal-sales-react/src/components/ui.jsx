@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, AlertCircle, Inbox, Search as SearchIcon, X } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, AlertCircle, Inbox, Search as SearchIcon, X, Camera, Image as ImageIcon, FileUp, RefreshCw } from 'lucide-react';
 import { getInitials } from '../lib/functions';
 
 /* ---------- Toast (replaces ScaffoldMessenger.showSnackBar) ---------- */
@@ -65,8 +65,12 @@ export function DialogProvider({ children }) {
 export const useDialog = () => useContext(DialogCtx);
 
 /* ---------- Top bar ---------- */
+/* ---------- Central refresh (remounts the current screen → every API reloads) ---------- */
+export const RefreshCtx = createContext(null);
+
 export function TopBar({ title, sub, back, right }) {
   const nav = useNavigate();
+  const rf = useContext(RefreshCtx);
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
     const f = () => setScrolled(window.scrollY > 4);
@@ -84,6 +88,11 @@ export function TopBar({ title, sub, back, right }) {
         <h1 className="ellipsis">{title}</h1>
         {sub && <div className="sub ellipsis">{sub}</div>}
       </div>
+      {rf?.enabled && (
+        <button className={`icon-btn ${rf.spinning ? "spin" : ""}`} onClick={rf.refresh} aria-label="Refresh" title="Refresh from server">
+          <RefreshCw size={17} />
+        </button>
+      )}
       {right}
     </header>
   );
@@ -283,24 +292,85 @@ export function MultiSelect({ options = [], value, onChange, placeholder = 'Sele
           {sel.map((v) => <span key={v} className="badge brand">{options.find((o) => o.value === v)?.label ?? v}</span>)}
         </div>
       )}
-      <Sheet open={open} onClose={() => setOpen(false)} title={placeholder}>
-        <SearchBox value={q} onChange={setQ} placeholder="Search…" />
+      <Sheet open={open} onClose={() => setOpen(false)} title={placeholder} sub={`${sel.length} selected`}>
+        {/* search + Done stay pinned at the top while the list scrolls */}
+        <div className="ms-head">
+          <SearchBox value={q} onChange={setQ} placeholder="Search…" />
+          <Button size="sm" onClick={() => setOpen(false)}>Done{sel.length ? ` (${sel.length})` : ''}</Button>
+        </div>
         <div className="stack mt12" style={{ gap: 8 }}>
           {shown.map((o) => <Check key={o.value} label={<span>{o.label}{o.extra ? <span className="muted small"> · {o.extra}</span> : null}</span>} checked={sel.includes(o.value)} onChange={() => toggle(o.value)} />)}
         </div>
-        <Button block className="mt16" onClick={() => setOpen(false)} style={{ marginTop: 16 }}>Done</Button>
+        <div className="ms-foot">
+          <Button block onClick={() => setOpen(false)}>Done{sel.length ? ` · ${sel.length} selected` : ''}</Button>
+        </div>
       </Sheet>
     </>
   );
 }
 
+/* ---------- Image compression (prevents out-of-memory crash on upload) ---------- */
+// Camera photos are 5–12 MB; the native HTTP bridge base64-encodes them in memory, which crashed
+// the app (OutOfMemoryError). Images are resized to max 1600px and re-encoded as JPEG (~200–400 KB).
+export async function compressImage(file, maxSide = 1600, quality = 0.78) {
+  if (!file || !file.type?.startsWith('image/') || file.type === 'image/gif') return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+    const w = Math.round(bmp.width * scale);
+    const h = Math.round(bmp.height * scale);
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    canvas.getContext('2d').drawImage(bmp, 0, 0, w, h);
+    bmp.close?.();
+    const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', quality));
+    if (!blob || blob.size >= file.size) return file;
+    const name = (file.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg';
+    return new File([blob], name, { type: 'image/jpeg', lastModified: Date.now() });
+  } catch {
+    return file;
+  }
+}
+
 /* ---------- File upload (FFUploadedFile equivalent: File object) ---------- */
 export function Upload({ label, file, onChange, accept = 'image/*' }) {
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState(null);
+  useEffect(() => {
+    if (!file || !file.type?.startsWith('image/')) { setPreview(null); return undefined; }
+    const u = URL.createObjectURL(file);
+    setPreview(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
+  const pick = async (e) => {
+    const f = e.target.files?.[0] || null;
+    e.target.value = '';
+    if (!f) return;
+    setBusy(true);
+    onChange(await compressImage(f));
+    setBusy(false);
+  };
+  const kb = file ? Math.max(1, Math.round(file.size / 1024)) : 0;
   return (
-    <label className={`check ${file ? 'on' : ''}`} style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6, cursor: 'pointer' }}>
-      <span className="sb">{label}</span>
-      <span className="tiny muted ellipsis" style={{ maxWidth: '100%' }}>{file ? file.name : 'Tap to choose photo (camera / gallery)'}</span>
-      <input type="file" accept={accept} capture="environment" style={{ display: 'none' }} onChange={(e) => onChange(e.target.files?.[0] || null)} />
-    </label>
+    <div className={`check upl ${file ? 'on' : ''}`}>
+      <div className="row" style={{ width: '100%', gap: 10 }}>
+        {preview ? <img src={preview} alt="" className="upl-thumb" /> : <div className="upl-thumb upl-empty"><FileUp size={18} /></div>}
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="sb">{label}</div>
+          <div className="tiny muted ellipsis">{busy ? 'Processing photo…' : file ? `${file.name} · ${kb} KB` : 'No file selected'}</div>
+        </div>
+        {file && <button type="button" className="icon-btn" style={{ width: 32, height: 32 }} onClick={() => onChange(null)} aria-label="Remove"><X size={15} /></button>}
+      </div>
+      <div className="row" style={{ width: '100%', gap: 8 }}>
+        <label className="btn ghost sm" style={{ flex: 1 }}>
+          <Camera size={15} /> Camera
+          <input type="file" accept={accept} capture="environment" hidden onChange={pick} />
+        </label>
+        <label className="btn ghost sm" style={{ flex: 1 }}>
+          <ImageIcon size={15} /> Gallery
+          <input type="file" accept={accept} hidden onChange={pick} />
+        </label>
+      </div>
+    </div>
   );
 }

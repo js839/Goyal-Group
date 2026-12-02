@@ -1,10 +1,11 @@
 // Routes = same paths as flutter_flow/nav/nav.dart. NavBarPage tabs: Dashboard, My Task, Day Book, Menu.
-import { createElement } from 'react';
+import { createElement, useCallback, useMemo, useState } from 'react';
 import { Navigate, NavLink, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { BookOpen, CalendarCheck2, LayoutDashboard, LayoutGrid, Users, ShoppingBag, Store, XCircle, Calculator, LogOut } from 'lucide-react';
 import { useAppState } from './state/appState';
 import { USE_MOCK } from './api/apiManager';
 import ErrorBoundary from './components/ErrorBoundary';
+import { RefreshCtx } from './components/ui';
 
 import Leads, { MyLeads } from './pages/leads/Leads';
 import LeadDetail from './pages/leads/LeadDetail';
@@ -47,8 +48,16 @@ const QUICK = [
   { to: '/eMICalculator', label: 'EMI Calculator', icon: Calculator },
 ];
 
+// Screens with forms: no refresh button there (a reload would wipe what the user typed).
+const FORM_ROUTES = ['/bookingAdd', '/bookingAddCopy', '/bookingEdit', '/addNewLeads', '/addFollowUp', '/filter', '/addCancellation',
+  '/retailAdd', '/tVSBooking', '/tVSRetail', '/tVSEdit', '/testDriveBook', '/resetPassword', '/eMICalculator'];
+
 function Shell() {
   const loc = useLocation();
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [spinning, setSpinning] = useState(false);
+  const refresh = useCallback(() => { setSpinning(true); setRefreshKey((k) => k + 1); setTimeout(() => setSpinning(false), 900); }, []);
+  const rf = useMemo(() => ({ enabled: !FORM_ROUTES.includes(loc.pathname), refresh, spinning }), [loc.pathname, refresh, spinning]);
   const s = useAppState();
   const logout = useLogout();
   return (
@@ -69,7 +78,9 @@ function Shell() {
       </aside>
       <div className="main">
         {USE_MOCK && <div className="demo-banner">Demo mode · dummy data · API requests are built exactly like the live app (see console)</div>}
-        <ErrorBoundary resetKey={loc.pathname + loc.search}><Outlet /></ErrorBoundary>
+        <RefreshCtx.Provider value={rf}>
+          <ErrorBoundary resetKey={loc.pathname + loc.search + refreshKey}><div key={refreshKey} style={{ display: "contents" }}><Outlet /></div></ErrorBoundary>
+        </RefreshCtx.Provider>
       </div>
       <nav className="bottom-nav">
         {TABS.map(({ to, label, icon }) => (
